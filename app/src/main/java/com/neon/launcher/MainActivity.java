@@ -1,7 +1,9 @@
 package com.neon.launcher;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.ActivityOptions;
+import android.app.Notification;
+import android.app.PendingIntent;
 import android.app.WallpaperManager;
 import android.content.ComponentName;
 import android.content.BroadcastReceiver;
@@ -22,8 +24,10 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.service.notification.StatusBarNotification;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -41,6 +45,7 @@ import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextClock;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -77,6 +82,10 @@ public class MainActivity extends Activity {
     private long newsTime;
     private boolean newsBusy;
     private GridView grid;
+    private Wallpaper wallpaper;
+    private Pager pager;
+    private LinearLayout shade, notices, feed;
+    private ScrollView noticeScroll;
     private EditText search;
     private AppAdapter adapter;
     private GestureDetector gestures;
@@ -86,7 +95,7 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("neon", MODE_PRIVATE);
 
         FrameLayout root = new FrameLayout(this);
-        root.addView(new Wallpaper(this), match());
+        root.addView(wallpaper = new Wallpaper(this), match());
 
         FrameLayout content = new FrameLayout(this);
         content.setOnApplyWindowInsetsListener((v, in) -> {
@@ -95,38 +104,46 @@ public class MainActivity extends Activity {
             return in;
         });
         root.addView(content, match());
-        content.addView(home = buildHome(), match());
+        pager = new Pager(this, buildFeed(), home = buildHome());
+        pager.onOpened = this::updateNews;
+        content.addView(pager, match());
         content.addView(drawer = buildDrawer(), match());
+        content.addView(shade = buildShade(), match());
+        shade.setVisibility(View.GONE);
         drawer.setVisibility(View.GONE);
         setContentView(root);
 
         gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
-            private boolean listAtTop, aboveList;
+            private boolean listAtTop, aboveList, noticesAtEnd;
 
             @Override public boolean onDown(MotionEvent e) {
-                // remember where the finger started, before the list scrolls
+                // remember where the finger started, before any list scrolls
                 int[] position = new int[2];
                 grid.getLocationOnScreen(position);
                 aboveList = e.getRawY() < position[1];
                 listAtTop = !grid.canScrollVertically(-1);
+                noticesAtEnd = !noticeScroll.canScrollVertically(1);
                 return false;
             }
 
             @Override public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
                 if (a == null) return false;
                 float dx = b.getX() - a.getX(), dy = b.getY() - a.getY();
-                boolean vertical = Math.abs(dy) > dp(80) && Math.abs(dy) > Math.abs(dx);
+                if (Math.abs(dy) < dp(80) || Math.abs(dy) < Math.abs(dx)) return false;
                 if (drawer.getVisibility() == View.VISIBLE) {
                     // down from the top of the list, or up on the search bar
-                    if (vertical && (dy > 0 ? listAtTop || aboveList : aboveList)) {
+                    if (dy > 0 ? listAtTop || aboveList : aboveList) {
                         closeDrawer();
                         return true;
                     }
-                } else if (vertical && dy < 0) {
-                    openDrawer();
-                    return true;
-                } else if (dx > dp(100) && dx > 1.5f * Math.abs(dy)) {
-                    openNews();
+                } else if (shade.getVisibility() == View.VISIBLE) {
+                    if (dy < 0 && noticesAtEnd) {
+                        closeShade();
+                        return true;
+                    }
+                } else if (pager.atHome()) {
+                    if (dy < 0) openDrawer();
+                    else openShade();
                     return true;
                 }
                 return false;
@@ -154,25 +171,36 @@ public class MainActivity extends Activity {
         updateWeather();
         updateNews();
         music.start();
+        wallpaper.setRunning(true);
+        MediaAccess.onChange = this::refreshNotices;
+        refreshNotices();
         loadApps(); // picks up installs and uninstalls
     }
 
     @Override protected void onPause() {
         unregisterReceiver(batteryWatcher);
         music.stop();
+        wallpaper.setRunning(false);
+        MediaAccess.onChange = null;
         super.onPause();
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        closeDrawer(); // Home button returns to the home screen
+        goHome(); // Home button returns to the home screen
     }
 
     @Override public void onBackPressed() {
-        closeDrawer(); // a launcher never exits on Back
+        goHome(); // a launcher never exits on Back
     }
 
     // ---------- Screens ----------
+
+    private void goHome() {
+        closeDrawer();
+        closeShade();
+        pager.open(false);
+    }
 
     private LinearLayout buildHome() {
         LinearLayout v = column();
@@ -269,98 +297,48 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    private void explainMusicAccess() {
-        new AlertDialog.Builder(this).setTitle("Show song titles")
-                .setMessage("Android requires notification access to see the current song. "
-                        + "Neon Launcher does not read your notifications.\n\n"
-                        + "If the switch is blocked: open this app's info page, tap the menu, "
-                        + "choose Allow restricted settings, then try again.")
-                .setPositiveButton("Open access", (d, which) -> safeStart(
-                        new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)))
-                .setNeutralButton("App info", (d, which) -> safeStart(
-                        new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.parse("package:" + getPackageName()))))
-                .setNegativeButton("Cancel", null).show();
-    }
-
-    /** Opens an installed app, or its website if it is not installed. */
-    private void openApp(String name, String website) {
-        Intent i = getPackageManager().getLaunchIntentForPackage(name);
-        safeStart(i != null ? i : new Intent(Intent.ACTION_VIEW, Uri.parse(website)));
-    }
-
-    // ---------- News ----------
-
-    private void openNews() {
-        openApp("com.google.android.apps.magazines", "https://news.google.com");
-    }
-
-    private void showNewsMessage(String message) {
-        news.removeAllViews();
-        news.addView(text(message, 13, WHITE));
-    }
-
-    private void updateNews() {
-        if (newsBusy || System.currentTimeMillis() - newsTime < WEATHER_MAX_AGE) return;
-        newsBusy = true;
-        new Thread(() -> {
-            List<News> result = null;
-            try {
-                result = News.fetch(2);
-            } catch (Exception e) {
-                // shown below
-            }
-            List<News> items = result;
-            runOnUiThread(() -> {
-                newsBusy = false;
-                if (items == null) {
-                    // keep older headlines if we have them
-                    if (newsTime == 0) showNewsMessage("News unavailable. Tap to retry.");
-                    return;
-                }
-                newsTime = System.currentTimeMillis();
-                news.removeAllViews();
-                TextView heading = text("NEWS", 11, CYAN);
-                heading.setOnClickListener(x -> openNews());
-                news.addView(heading);
-                for (News n : items) {
-                    TextView row = text("• " + n.title, 13, WHITE);
-                    row.setSingleLine(true);
-                    row.setEllipsize(TextUtils.TruncateAt.END);
-                    row.setGravity(Gravity.CENTER_VERTICAL);
-                    row.setOnClickListener(x ->
-                            safeStart(new Intent(Intent.ACTION_VIEW, Uri.parse(n.link))));
-                    news.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
-                }
-            });
-        }).start();
-    }
-
     private void showHomeMenu() {
-        String[] items = {"System settings", "Default home app", "Weather town",
-                "Set neon lock screen wallpaper"};
-        new AlertDialog.Builder(this).setItems(items, (dialog, which) -> {
-            if (which == 0) safeStart(new Intent(Settings.ACTION_SETTINGS));
-            else if (which == 1) safeStart(new Intent(Settings.ACTION_HOME_SETTINGS));
-            else if (which == 2) askTown();
-            else confirmLockWallpaper();
-        }).show();
+        String[] items = {"Settings", "Notifications", "Live wallpaper",
+                "Lock screen wallpaper", "Weather town"};
+        NeonDialog.menu(this, "NEON MENU", items, which -> {
+            if (which == 0) showSettings();
+            else if (which == 1) openShade();
+            else if (which == 2) chooseLiveWallpaper();
+            else if (which == 3) confirmLockWallpaper();
+            else askTown();
+        });
+    }
+
+    private void showSettings() {
+        String[] names = {"Wi-Fi", "Bluetooth", "Display", "Sound", "Battery", "Apps",
+                "Notification access", "Default home app", "All phone settings"};
+        String[] screens = {Settings.ACTION_WIFI_SETTINGS, Settings.ACTION_BLUETOOTH_SETTINGS,
+                Settings.ACTION_DISPLAY_SETTINGS, Settings.ACTION_SOUND_SETTINGS,
+                Intent.ACTION_POWER_USAGE_SUMMARY,
+                Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS,
+                Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS,
+                Settings.ACTION_HOME_SETTINGS, Settings.ACTION_SETTINGS};
+        NeonDialog.menu(this, "SETTINGS", names, i -> safeStart(new Intent(screens[i])));
+    }
+
+    private void chooseLiveWallpaper() {
+        safeStart(new Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
+                .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                        new ComponentName(this, NeonWallpaperService.class)));
     }
 
     private void confirmLockWallpaper() {
-        new AlertDialog.Builder(this).setTitle("Neon lock screen")
-                .setMessage("This replaces your current lock screen wallpaper.")
-                .setPositiveButton("Replace", (d, which) -> setLockWallpaper())
-                .setNegativeButton("Cancel", null).show();
+        NeonDialog.confirm(this, "Neon lock screen",
+                "This replaces your current lock screen wallpaper.", "Replace",
+                this::setLockWallpaper);
     }
 
     private void setLockWallpaper() {
         View screen = getWindow().getDecorView();
         int w = screen.getWidth(), h = screen.getHeight();
-        Wallpaper scene = new Wallpaper(this);
-        scene.layout(0, 0, w, h);
         Bitmap picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        scene.draw(new Canvas(picture));
+        new Scene(true, getResources().getDisplayMetrics().density)
+                .draw(new Canvas(picture), w, h, 2400);
         new Thread(() -> {
             String result = "Lock screen wallpaper set";
             try {
@@ -374,22 +352,153 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    // ---------- Notifications ----------
+
+    private LinearLayout buildShade() {
+        LinearLayout v = page("NOTIFICATIONS");
+        notices = column();
+        noticeScroll = new ScrollView(this);
+        noticeScroll.addView(notices);
+        v.addView(noticeScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        v.addView(action("Clear all", () -> {
+            if (MediaAccess.connected != null) MediaAccess.connected.cancelAllNotifications();
+        }), spaced(50));
+        v.addView(action("Close", this::closeShade), spaced(50));
+        return v;
+    }
+
+    private void openShade() {
+        refreshNotices();
+        shade.setVisibility(View.VISIBLE);
+        shade.setTranslationY(-dp(60));
+        shade.setAlpha(0f);
+        shade.animate().translationY(0).alpha(1f).setDuration(180).start();
+    }
+
+    private void closeShade() {
+        shade.setVisibility(View.GONE);
+    }
+
+    private void refreshNotices() {
+        notices.removeAllViews();
+        StatusBarNotification[] list = null;
+        try {
+            if (MediaAccess.connected != null) {
+                list = MediaAccess.connected.getActiveNotifications();
+            }
+        } catch (RuntimeException e) {
+            // the service was disconnected; treated as no access
+        }
+        if (list == null) {
+            notices.addView(action("Allow notification access", this::explainMusicAccess),
+                    spaced(56));
+            return;
+        }
+        Arrays.sort(list, (x, y) -> Long.compare(y.getPostTime(), x.getPostTime()));
+        for (StatusBarNotification n : list) {
+            Notification content = n.getNotification();
+            if ((content.flags & Notification.FLAG_GROUP_SUMMARY) != 0) continue;
+            CharSequence title = content.extras.getCharSequence(Notification.EXTRA_TITLE);
+            CharSequence body = content.extras.getCharSequence(Notification.EXTRA_TEXT);
+            if (title == null && body == null) continue;
+
+            LinearLayout row = new LinearLayout(this);
+            row.setBackground(frame(PURPLE, CYAN, 14));
+            row.setPadding(dp(16), dp(10), dp(6), dp(10));
+            LinearLayout lines = column();
+            lines.addView(text(appName(n.getPackageName()), 11, CYAN));
+            if (title != null) lines.addView(oneLine(text(title.toString(), 15, WHITE), 1));
+            if (body != null) lines.addView(oneLine(text(body.toString(), 13, WHITE), 3));
+            row.addView(lines, new LinearLayout.LayoutParams(0, -2, 1f));
+            if (n.isClearable()) {
+                TextView dismiss = text("✕", 18, CYAN);
+                dismiss.setGravity(Gravity.CENTER);
+                dismiss.setContentDescription("Dismiss");
+                dismiss.setOnClickListener(x -> dismiss(n.getKey()));
+                row.addView(dismiss, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            }
+            row.setOnClickListener(x -> openNotice(n));
+            notices.addView(row, spaced(-2));
+        }
+        if (notices.getChildCount() == 0) {
+            notices.addView(text("No notifications", 15, WHITE));
+        }
+    }
+
+    private void dismiss(String key) {
+        if (MediaAccess.connected != null) MediaAccess.connected.cancelNotification(key);
+    }
+
+    private void openNotice(StatusBarNotification n) {
+        PendingIntent target = n.getNotification().contentIntent;
+        if (target == null) return;
+        try {
+            Bundle options = null;
+            if (Build.VERSION.SDK_INT >= 34) {
+                options = ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(
+                        ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle();
+            }
+            target.send(this, 0, null, null, null, null, options);
+            if ((n.getNotification().flags & Notification.FLAG_AUTO_CANCEL) != 0) {
+                dismiss(n.getKey());
+            }
+            closeShade();
+        } catch (PendingIntent.CanceledException e) {
+            Toast.makeText(this, "Could not open it", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private String appName(String name) {
+        try {
+            PackageManager pm = getPackageManager();
+            return pm.getApplicationLabel(pm.getApplicationInfo(name, 0)).toString();
+        } catch (PackageManager.NameNotFoundException e) {
+            return name;
+        }
+    }
+
+    // ---------- Page helpers ----------
+
+    private LinearLayout page(String title) {
+        LinearLayout v = column();
+        v.setBackgroundColor(0xF005000C);
+        v.setPadding(dp(14), dp(18), dp(14), dp(10));
+        v.setClickable(true); // touches must not reach the screen underneath
+        v.addView(text(title, 22, CYAN));
+        return v;
+    }
+
+    private TextView action(String name, Runnable run) {
+        TextView v = text(name, 15, WHITE);
+        v.setGravity(Gravity.CENTER);
+        v.setBackground(frame(PURPLE, CYAN, 14));
+        v.setOnClickListener(x -> run.run());
+        return v;
+    }
+
+    private LinearLayout.LayoutParams spaced(int height) {
+        LinearLayout.LayoutParams p =
+                new LinearLayout.LayoutParams(-1, height < 0 ? height : dp(height));
+        p.topMargin = dp(8);
+        return p;
+    }
+
+    private TextView oneLine(TextView v, int lines) {
+        v.setMaxLines(lines);
+        v.setEllipsize(TextUtils.TruncateAt.END);
+        return v;
+    }
+
     // ---------- Weather ----------
 
     private void askTown() {
-        EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setHint("Town name");
-        input.setText(prefs.getString("town", ""));
-        new AlertDialog.Builder(this).setTitle("Weather town").setView(input)
-                .setPositiveButton("Save", (dialog, which) -> {
-                    prefs.edit().putString("town", input.getText().toString().trim()).apply();
-                    weatherTime = 0;
-                    weatherTemp.setText("--°C");
-                    weatherInfo.setText("Loading…");
-                    updateWeather();
-                })
-                .setNegativeButton("Cancel", null).show();
+        NeonDialog.input(this, "Weather town", prefs.getString("town", ""), town -> {
+            prefs.edit().putString("town", town).apply();
+            weatherTime = 0;
+            weatherTemp.setText("--°C");
+            weatherInfo.setText("Loading…");
+            updateWeather();
+        });
     }
 
     private void updateWeather() {
@@ -425,6 +534,101 @@ public class MainActivity extends Activity {
                 }
             });
         }).start();
+    }
+
+    private void explainMusicAccess() {
+        String[] items = {"Open notification access", "App info (restricted settings)"};
+        NeonDialog.menu(this, "Allow notification access", items, which -> {
+            if (which == 0) {
+                safeStart(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            } else {
+                safeStart(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())));
+            }
+        });
+    }
+
+    /** Opens an installed app, or its website if it is not installed. */
+    private void openApp(String name, String website) {
+        Intent i = getPackageManager().getLaunchIntentForPackage(name);
+        safeStart(i != null ? i : new Intent(Intent.ACTION_VIEW, Uri.parse(website)));
+    }
+
+    // ---------- News ----------
+
+    private void openNews() {
+        openApp("com.google.android.apps.magazines", "https://news.google.com");
+    }
+
+    private LinearLayout buildFeed() {
+        LinearLayout v = page("NEWS");
+        feed = column();
+        feed.addView(text("Loading news…", 15, WHITE));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(feed);
+        v.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        v.addView(action("Refresh", () -> {
+            newsTime = 0;
+            updateNews();
+        }), spaced(50));
+        v.addView(action("Open Google News", this::openNews), spaced(50));
+        return v;
+    }
+
+    private void showNewsMessage(String message) {
+        news.removeAllViews();
+        news.addView(text(message, 13, WHITE));
+        feed.removeAllViews();
+        feed.addView(text(message, 15, WHITE));
+    }
+
+    private void updateNews() {
+        if (newsBusy || System.currentTimeMillis() - newsTime < WEATHER_MAX_AGE) return;
+        newsBusy = true;
+        new Thread(() -> {
+            List<News> result = null;
+            try {
+                result = News.fetch(25);
+            } catch (Exception e) {
+                // shown below
+            }
+            List<News> items = result;
+            runOnUiThread(() -> {
+                newsBusy = false;
+                if (items == null) {
+                    // keep older headlines if we have them
+                    if (newsTime == 0) showNewsMessage("News unavailable. Tap to retry.");
+                    return;
+                }
+                newsTime = System.currentTimeMillis();
+                showNews(items);
+            });
+        }).start();
+    }
+
+    private void showNews(List<News> items) {
+        news.removeAllViews();
+        TextView heading = text("NEWS", 11, CYAN);
+        heading.setOnClickListener(x -> pager.open(true));
+        news.addView(heading);
+        for (News n : items.subList(0, Math.min(2, items.size()))) {
+            TextView row = oneLine(text("• " + n.title, 13, WHITE), 1);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setOnClickListener(x -> openLink(n));
+            news.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
+        }
+        feed.removeAllViews();
+        for (News n : items) {
+            TextView card = oneLine(text(n.title, 15, WHITE), 4);
+            card.setPadding(dp(18), dp(14), dp(18), dp(14));
+            card.setBackground(frame(PURPLE, CYAN, 14));
+            card.setOnClickListener(x -> openLink(n));
+            feed.addView(card, spaced(-2));
+        }
+    }
+
+    private void openLink(News n) {
+        safeStart(new Intent(Intent.ACTION_VIEW, Uri.parse(n.link)));
     }
 
     private LinearLayout buildDrawer() {
@@ -546,7 +750,7 @@ public class MainActivity extends Activity {
         String key = a.component.flattenToString();
         boolean pinned = pins().contains(key);
         String[] items = {pinned ? "Unpin from home" : "Pin to home", "App info", "Uninstall"};
-        new AlertDialog.Builder(this).setTitle(a.label).setItems(items, (dialog, which) -> {
+        NeonDialog.menu(this, a.label, items, which -> {
             Uri pkg = Uri.parse("package:" + a.component.getPackageName());
             if (which == 0) {
                 List<String> list = pins();
@@ -564,7 +768,7 @@ public class MainActivity extends Activity {
                 // asks the system to remove the app
                 safeStart(new Intent(Intent.ACTION_DELETE, pkg));
             }
-        }).show();
+        });
     }
 
     private App find(String key) {

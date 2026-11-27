@@ -40,7 +40,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Only used to show the current song on the music card -->
+        <!-- Current song on the music card, and the notification panel -->
         <service
             android:name=".MediaAccess"
             android:exported="true"
@@ -49,6 +49,19 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+
+        <service
+            android:name=".NeonWallpaperService"
+            android:exported="true"
+            android:label="Neon City"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/wallpaper" />
         </service>
     </application>
 </manifest>

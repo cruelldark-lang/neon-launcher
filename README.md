@@ -9,14 +9,13 @@ Open the Actions tab, open the finished "Build APK" run, download `NeonLauncher-
 unzip it and install `app-debug.apk`.
 
 ## Use
-- Swipe up for the app drawer; type to search
-- Close the drawer: swipe down from the top of the list, or swipe up on the search bar
-- Swipe left to right on the home screen to open Google News
-- Music card: controls YouTube Music; song titles need notification access
-- News card: Google News headlines; tap one to read it
+- Swipe up: app drawer. Swipe down from its top, or up on the search bar, to close
+- Swipe down on home: notification panel (needs notification access)
+- Drag left to right: news page (Google News headlines)
+- Long-press the empty area for the menu: settings, notifications, live wallpaper,
+  lock screen wallpaper, weather town
 - Long-press an app to pin it to the bottom row (max 5), view info or uninstall
-- Tap the weather card to set your town (sent to open-meteo.com to get the weather)
-- Long-press the wallpaper for settings, default home app, weather town and the
-  neon lock screen wallpaper
+- Weather town is sent to open-meteo.com. Music buttons control the active player
 
-Colors are set in `MainActivity.java`, `Wallpaper.java` and `styles.xml`.
+Notification access is used for the song title and the notification panel only;
+nothing is saved or sent.
