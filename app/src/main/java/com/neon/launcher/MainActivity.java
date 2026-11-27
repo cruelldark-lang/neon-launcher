@@ -72,7 +72,6 @@ public class MainActivity extends Activity {
     private TextView weatherIcon, weatherTemp, weatherInfo;
     private long weatherTime;
     private boolean weatherBusy;
-    private MusicCard music;
     private LinearLayout news;
     private long newsTime;
     private boolean newsBusy;
@@ -153,13 +152,11 @@ public class MainActivity extends Activity {
         if (level != null) updateBattery(level);
         updateWeather();
         updateNews();
-        music.start();
         loadApps(); // picks up installs and uninstalls
     }
 
     @Override protected void onPause() {
         unregisterReceiver(batteryWatcher);
-        music.stop();
         super.onPause();
     }
 
@@ -235,13 +232,8 @@ public class MainActivity extends Activity {
         cards.addView(power, new LinearLayout.LayoutParams(0, -1, 1f));
         v.addView(cards, new LinearLayout.LayoutParams(-1, dp(112)));
 
-        music = new MusicCard(this, new MusicCard.Actions() {
-            @Override public void openMusic() {
-                openApp(MusicCard.PACKAGE, "https://music.youtube.com");
-            }
-
-            @Override public void requestAccess() { explainMusicAccess(); }
-        });
+        MusicCard music = new MusicCard(this,
+                () -> openApp(MusicCard.PACKAGE, "https://music.youtube.com"));
         music.setBackground(frame(PURPLE, CYAN, 24));
         v.addView(music, new LinearLayout.LayoutParams(-1, dp(BIG_CARD)));
 
@@ -267,20 +259,6 @@ public class MainActivity extends Activity {
         dock = new LinearLayout(this);
         v.addView(dock, new LinearLayout.LayoutParams(-1, -2));
         return v;
-    }
-
-    private void explainMusicAccess() {
-        new AlertDialog.Builder(this).setTitle("Show song titles")
-                .setMessage("Android requires notification access to see the current song. "
-                        + "Neon Launcher does not read your notifications.\n\n"
-                        + "If the switch is blocked: open this app's info page, tap the menu, "
-                        + "choose Allow restricted settings, then try again.")
-                .setPositiveButton("Open access", (d, which) -> safeStart(
-                        new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)))
-                .setNeutralButton("App info", (d, which) -> safeStart(
-                        new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.parse("package:" + getPackageName()))))
-                .setNegativeButton("Cancel", null).show();
     }
 
     /** Opens an installed app, or its website if it is not installed. */
