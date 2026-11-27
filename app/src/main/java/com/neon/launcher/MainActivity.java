@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
     private static final int CYAN = 0xFF00E5FF;
     private static final long WEATHER_MAX_AGE = 30 * 60 * 1000;
     private static final int MAX_PINS = 5;
+    private static final int BIG_CARD = 164; // clock and music height, in dp
 
     private static class App {
         String label;
@@ -65,6 +66,11 @@ public class MainActivity extends Activity {
     private TextView weatherIcon, weatherTemp, weatherInfo;
     private long weatherTime;
     private boolean weatherBusy;
+    private MusicCard music;
+    private LinearLayout news;
+    private long newsTime;
+    private boolean newsBusy;
+    private GridView grid;
     private EditText search;
     private AppAdapter adapter;
     private GestureDetector gestures;
@@ -89,10 +95,32 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         gestures = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            private boolean listAtTop, aboveList;
+
+            @Override public boolean onDown(MotionEvent e) {
+                // remember where the finger started, before the list scrolls
+                int[] position = new int[2];
+                grid.getLocationOnScreen(position);
+                aboveList = e.getRawY() < position[1];
+                listAtTop = !grid.canScrollVertically(-1);
+                return false;
+            }
+
             @Override public boolean onFling(MotionEvent a, MotionEvent b, float vx, float vy) {
-                if (a != null && home.getVisibility() == View.VISIBLE
-                        && a.getY() - b.getY() > dp(80) && Math.abs(vy) > Math.abs(vx)) {
+                if (a == null) return false;
+                float dx = b.getX() - a.getX(), dy = b.getY() - a.getY();
+                boolean vertical = Math.abs(dy) > dp(80) && Math.abs(dy) > Math.abs(dx);
+                if (drawer.getVisibility() == View.VISIBLE) {
+                    // down from the top of the list, or up on the search bar
+                    if (vertical && (dy > 0 ? listAtTop || aboveList : aboveList)) {
+                        closeDrawer();
+                        return true;
+                    }
+                } else if (vertical && dy < 0) {
                     openDrawer();
+                    return true;
+                } else if (dx > dp(100) && dx > 1.5f * Math.abs(dy)) {
+                    openNews();
                     return true;
                 }
                 return false;
@@ -101,7 +129,14 @@ public class MainActivity extends Activity {
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent e) {
-        gestures.onTouchEvent(e);
+        if (gestures.onTouchEvent(e)) {
+            // a swipe must not also tap whatever was under the finger
+            MotionEvent cancel = MotionEvent.obtain(e);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            super.dispatchTouchEvent(cancel);
+            cancel.recycle();
+            return true;
+        }
         return super.dispatchTouchEvent(e);
     }
 
@@ -111,11 +146,14 @@ public class MainActivity extends Activity {
                 new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         if (level != null) updateBattery(level);
         updateWeather();
+        updateNews();
+        music.start();
         loadApps(); // picks up installs and uninstalls
     }
 
     @Override protected void onPause() {
         unregisterReceiver(batteryWatcher);
+        music.stop();
         super.onPause();
     }
 
@@ -132,7 +170,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout buildHome() {
         LinearLayout v = column();
-        v.setPadding(dp(10), dp(12), dp(10), dp(4));
+        v.setPadding(dp(10), dp(8), dp(10), dp(4));
 
         // clock panel
         LinearLayout clock = column();
@@ -158,7 +196,7 @@ public class MainActivity extends Activity {
         date.setFormat24Hour("EEE, d MMM");
         style(date, 20, WHITE);
         clock.addView(date, new LinearLayout.LayoutParams(-2, -2));
-        v.addView(clock, new LinearLayout.LayoutParams(-1, -2));
+        v.addView(clock, new LinearLayout.LayoutParams(-1, dp(BIG_CARD)));
 
         // weather and battery cards
         LinearLayout cards = new LinearLayout(this);
@@ -188,7 +226,28 @@ public class MainActivity extends Activity {
         cards.addView(power, new LinearLayout.LayoutParams(0, -1, 1f));
         v.addView(cards, new LinearLayout.LayoutParams(-1, dp(112)));
 
-        // open space showing the wallpaper
+        music = new MusicCard(this, new MusicCard.Actions() {
+            @Override public void openMusic() {
+                openApp(MusicCard.PACKAGE, "https://music.youtube.com");
+            }
+
+            @Override public void requestAccess() { explainMusicAccess(); }
+        });
+        music.setBackground(frame(PURPLE, CYAN, 24));
+        v.addView(music, new LinearLayout.LayoutParams(-1, dp(BIG_CARD)));
+
+        news = column();
+        news.setGravity(Gravity.CENTER_VERTICAL);
+        news.setPadding(dp(18), dp(8), dp(18), dp(8));
+        news.setBackground(frame(PURPLE, CYAN, 16));
+        news.setOnClickListener(x -> {
+            newsTime = 0;
+            updateNews();
+        });
+        showNewsMessage("Loading news…");
+        v.addView(news, new LinearLayout.LayoutParams(-1, dp(92)));
+
+        // open space showing the wallpaper; pushes the apps to the bottom
         View space = new View(this);
         space.setOnLongClickListener(x -> {
             showHomeMenu();
@@ -198,13 +257,74 @@ public class MainActivity extends Activity {
 
         dock = new LinearLayout(this);
         v.addView(dock, new LinearLayout.LayoutParams(-1, -2));
-
-        TextView up = text("︿", 22, WHITE);
-        up.setGravity(Gravity.CENTER);
-        up.setContentDescription("All apps");
-        up.setOnClickListener(x -> openDrawer());
-        v.addView(up, new LinearLayout.LayoutParams(-1, dp(48)));
         return v;
+    }
+
+    private void explainMusicAccess() {
+        new AlertDialog.Builder(this).setTitle("Show song titles")
+                .setMessage("Android requires notification access to see the current song. "
+                        + "Neon Launcher does not read your notifications.\n\n"
+                        + "If the switch is blocked: open this app's info page, tap the menu, "
+                        + "choose Allow restricted settings, then try again.")
+                .setPositiveButton("Open access", (d, which) -> safeStart(
+                        new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)))
+                .setNeutralButton("App info", (d, which) -> safeStart(
+                        new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:" + getPackageName()))))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    /** Opens an installed app, or its website if it is not installed. */
+    private void openApp(String name, String website) {
+        Intent i = getPackageManager().getLaunchIntentForPackage(name);
+        safeStart(i != null ? i : new Intent(Intent.ACTION_VIEW, Uri.parse(website)));
+    }
+
+    // ---------- News ----------
+
+    private void openNews() {
+        openApp("com.google.android.apps.magazines", "https://news.google.com");
+    }
+
+    private void showNewsMessage(String message) {
+        news.removeAllViews();
+        news.addView(text(message, 13, WHITE));
+    }
+
+    private void updateNews() {
+        if (newsBusy || System.currentTimeMillis() - newsTime < WEATHER_MAX_AGE) return;
+        newsBusy = true;
+        new Thread(() -> {
+            List<News> result = null;
+            try {
+                result = News.fetch(2);
+            } catch (Exception e) {
+                // shown below
+            }
+            List<News> items = result;
+            runOnUiThread(() -> {
+                newsBusy = false;
+                if (items == null) {
+                    // keep older headlines if we have them
+                    if (newsTime == 0) showNewsMessage("News unavailable. Tap to retry.");
+                    return;
+                }
+                newsTime = System.currentTimeMillis();
+                news.removeAllViews();
+                TextView heading = text("NEWS", 11, CYAN);
+                heading.setOnClickListener(x -> openNews());
+                news.addView(heading);
+                for (News n : items) {
+                    TextView row = text("• " + n.title, 13, WHITE);
+                    row.setSingleLine(true);
+                    row.setEllipsize(TextUtils.TruncateAt.END);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setOnClickListener(x ->
+                            safeStart(new Intent(Intent.ACTION_VIEW, Uri.parse(n.link))));
+                    news.addView(row, new LinearLayout.LayoutParams(-1, 0, 1f));
+                }
+            });
+        }).start();
     }
 
     private void showHomeMenu() {
@@ -293,7 +413,7 @@ public class MainActivity extends Activity {
         });
         v.addView(search, new LinearLayout.LayoutParams(-1, -2));
 
-        GridView grid = new GridView(this);
+        grid = new GridView(this);
         grid.setNumColumns(4);
         grid.setVerticalSpacing(dp(20));
         grid.setPadding(0, dp(20), 0, dp(20));

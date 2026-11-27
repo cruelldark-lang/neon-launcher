@@ -9,7 +9,11 @@ Open the Actions tab, open the finished "Build APK" run, download `NeonLauncher-
 unzip it and install `app-debug.apk`.
 
 ## Use
-- Swipe up or tap the arrow for the app drawer; type to search
+- Swipe up for the app drawer; type to search
+- Close the drawer: swipe down from the top of the list, or swipe up on the search bar
+- Swipe left to right on the home screen to open Google News
+- Music card: controls YouTube Music; song titles need notification access
+- News card: Google News headlines; tap one to read it
 - Long-press an app to pin it to the bottom row (max 5), view info or uninstall
 - Tap the weather card to set your town (sent to open-meteo.com to get the weather)
 - Long-press the wallpaper for settings, default home app and weather town
