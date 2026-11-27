@@ -12,7 +12,7 @@ unzip it and install `app-debug.apk`.
 - Swipe up for the app drawer; type to search
 - Close the drawer: swipe down from the top of the list, or swipe up on the search bar
 - Swipe left to right on the home screen to open Google News
-- Music card: opens YouTube Music; buttons control the last app that played
+- Music card: controls YouTube Music; song titles need notification access
 - News card: Google News headlines; tap one to read it
 - Long-press an app to pin it to the bottom row (max 5), view info or uninstall
 - Tap the weather card to set your town (sent to open-meteo.com to get the weather)
