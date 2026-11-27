@@ -3,17 +3,17 @@ package com.neon.launcher;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ComponentName;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.graphics.ColorMatrix;
-import android.graphics.ColorMatrixColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Bundle;
@@ -21,6 +21,7 @@ import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -32,6 +33,7 @@ import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextClock;
 import android.widget.TextView;
@@ -45,7 +47,8 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final int PURPLE = 0xFFB026FF;
     private static final int WHITE = 0xFFFFFFFF;
-    private static final int PANEL = 0xB3140026;
+    private static final int CYAN = 0xFF00E5FF;
+    private static final long WEATHER_MAX_AGE = 30 * 60 * 1000;
     private static final int MAX_PINS = 5;
 
     private static class App {
@@ -57,9 +60,11 @@ public class MainActivity extends Activity {
     private final List<App> apps = new ArrayList<>();
     private final List<App> shown = new ArrayList<>();
     private SharedPreferences prefs;
-    private GridBackground background;
     private LinearLayout home, drawer, dock;
-    private TextView battery;
+    private BatteryRing battery;
+    private TextView weatherIcon, weatherTemp, weatherInfo;
+    private long weatherTime;
+    private boolean weatherBusy;
     private EditText search;
     private AppAdapter adapter;
     private GestureDetector gestures;
@@ -69,8 +74,7 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences("neon", MODE_PRIVATE);
 
         FrameLayout root = new FrameLayout(this);
-        background = new GridBackground(this);
-        root.addView(background, match());
+        root.addView(new Wallpaper(this), match());
 
         FrameLayout content = new FrameLayout(this);
         content.setOnApplyWindowInsetsListener((v, in) -> {
@@ -103,13 +107,15 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        background.setRunning(true);
-        updateBattery();
+        Intent level = registerReceiver(batteryWatcher,
+                new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (level != null) updateBattery(level);
+        updateWeather();
         loadApps(); // picks up installs and uninstalls
     }
 
     @Override protected void onPause() {
-        background.setRunning(false);
+        unregisterReceiver(batteryWatcher);
         super.onPause();
     }
 
@@ -126,63 +132,155 @@ public class MainActivity extends Activity {
 
     private LinearLayout buildHome() {
         LinearLayout v = column();
-        v.setPadding(dp(24), dp(32), dp(24), dp(16));
+        v.setPadding(dp(10), dp(12), dp(10), dp(4));
 
-        v.addView(text("// SYSTEM ONLINE", 12, PURPLE));
-
-        TextClock time = new TextClock(this);
-        time.setFormat12Hour("hh:mm");
+        // clock panel
+        LinearLayout clock = column();
+        clock.setGravity(Gravity.CENTER_HORIZONTAL);
+        clock.setPadding(dp(12), dp(14), dp(12), dp(18));
+        clock.setBackground(frame(PURPLE, CYAN, 28));
+        TextClock time = new TextClock(this) {
+            @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+                super.onSizeChanged(w, h, ow, oh);
+                getPaint().setShader(new LinearGradient(w * 0.2f, 0, w * 0.8f, 0,
+                        PURPLE, CYAN, Shader.TileMode.CLAMP));
+            }
+        };
+        time.setFormat12Hour("h:mm");
         time.setFormat24Hour("HH:mm");
-        style(time, 80, WHITE);
-        time.setShadowLayer(dp(16), 0, 0, PURPLE);
-        v.addView(time);
-
+        time.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 84);
+        time.setTextColor(WHITE);
+        time.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
+        time.setGravity(Gravity.CENTER);
+        clock.addView(time, new LinearLayout.LayoutParams(-1, -2));
         TextClock date = new TextClock(this);
-        date.setFormat12Hour("EEE dd.MM.yyyy");
-        date.setFormat24Hour("EEE dd.MM.yyyy");
-        date.setAllCaps(true);
-        style(date, 16, PURPLE);
-        v.addView(date);
+        date.setFormat12Hour("EEE, d MMM");
+        date.setFormat24Hour("EEE, d MMM");
+        style(date, 20, WHITE);
+        clock.addView(date, new LinearLayout.LayoutParams(-2, -2));
+        v.addView(clock, new LinearLayout.LayoutParams(-1, -2));
 
-        battery = text("", 14, WHITE);
-        battery.setPadding(0, dp(12), 0, 0);
-        v.addView(battery);
+        // weather and battery cards
+        LinearLayout cards = new LinearLayout(this);
+        LinearLayout weather = new LinearLayout(this);
+        weather.setGravity(Gravity.CENTER_VERTICAL);
+        weather.setPadding(dp(16), dp(8), dp(10), dp(8));
+        weather.setBackground(frame(PURPLE, 0xFF7A3CFF, 22));
+        weatherIcon = text("☁️", 36, WHITE);
+        weather.addView(weatherIcon);
+        LinearLayout lines = column();
+        lines.setPadding(dp(12), 0, 0, 0);
+        weatherTemp = text("--°C", 28, WHITE);
+        lines.addView(weatherTemp);
+        weatherInfo = text("Tap to set your town", 12, WHITE);
+        weatherInfo.setMaxLines(2);
+        weatherInfo.setEllipsize(TextUtils.TruncateAt.END);
+        lines.addView(weatherInfo);
+        weather.addView(lines, new LinearLayout.LayoutParams(0, -2, 1f));
+        weather.setOnClickListener(x -> askTown());
+        cards.addView(weather, new LinearLayout.LayoutParams(0, -1, 1.7f));
 
-        v.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f)); // spacer
+        FrameLayout power = new FrameLayout(this);
+        power.setPadding(dp(8), dp(8), dp(8), dp(8));
+        power.setBackground(frame(0xFF2A8CFF, CYAN, 18));
+        power.addView(battery = new BatteryRing(this), match());
+        power.setOnClickListener(x -> safeStart(new Intent(Intent.ACTION_POWER_USAGE_SUMMARY)));
+        cards.addView(power, new LinearLayout.LayoutParams(0, -1, 1f));
+        v.addView(cards, new LinearLayout.LayoutParams(-1, dp(112)));
 
-        dock = column();
-        v.addView(dock, new LinearLayout.LayoutParams(-1, -2));
-
-        LinearLayout bar = new LinearLayout(this);
-        bar.setPadding(0, dp(16), 0, 0);
-        TextView all = button("[ ALL APPS ]");
-        all.setOnClickListener(x -> openDrawer());
-        bar.addView(all, new LinearLayout.LayoutParams(0, dp(52), 2f));
-        TextView sys = button("[ SYS ]");
-        sys.setOnClickListener(x -> safeStart(new Intent(Settings.ACTION_SETTINGS)));
-        sys.setOnLongClickListener(x -> {
-            safeStart(new Intent(Settings.ACTION_HOME_SETTINGS));
+        // open space showing the wallpaper
+        View space = new View(this);
+        space.setOnLongClickListener(x -> {
+            showHomeMenu();
             return true;
         });
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(52), 1f);
-        p.leftMargin = dp(12);
-        bar.addView(sys, p);
-        v.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        v.addView(space, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        dock = new LinearLayout(this);
+        v.addView(dock, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView up = text("︿", 22, WHITE);
+        up.setGravity(Gravity.CENTER);
+        up.setContentDescription("All apps");
+        up.setOnClickListener(x -> openDrawer());
+        v.addView(up, new LinearLayout.LayoutParams(-1, dp(48)));
         return v;
+    }
+
+    private void showHomeMenu() {
+        String[] items = {"System settings", "Default home app", "Weather town"};
+        new AlertDialog.Builder(this).setItems(items, (dialog, which) -> {
+            if (which == 0) safeStart(new Intent(Settings.ACTION_SETTINGS));
+            else if (which == 1) safeStart(new Intent(Settings.ACTION_HOME_SETTINGS));
+            else askTown();
+        }).show();
+    }
+
+    // ---------- Weather ----------
+
+    private void askTown() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("Town name");
+        input.setText(prefs.getString("town", ""));
+        new AlertDialog.Builder(this).setTitle("Weather town").setView(input)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    prefs.edit().putString("town", input.getText().toString().trim()).apply();
+                    weatherTime = 0;
+                    weatherTemp.setText("--°C");
+                    weatherInfo.setText("Loading…");
+                    updateWeather();
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void updateWeather() {
+        String town = prefs.getString("town", "");
+        if (town.isEmpty()) {
+            weatherInfo.setText("Tap to set your town");
+            return;
+        }
+        if (weatherBusy || System.currentTimeMillis() - weatherTime < WEATHER_MAX_AGE) return;
+        weatherBusy = true;
+        new Thread(() -> {
+            Weather result = null;
+            String problem = "Town not found";
+            try {
+                result = Weather.fetch(town);
+            } catch (Exception e) {
+                problem = "Weather unavailable";
+            }
+            Weather w = result;
+            String message = problem;
+            runOnUiThread(() -> {
+                weatherBusy = false;
+                if (!town.equals(prefs.getString("town", ""))) {
+                    updateWeather(); // town changed while loading
+                } else if (w == null) {
+                    weatherTemp.setText("--°C");
+                    weatherInfo.setText(message);
+                } else {
+                    weatherTime = System.currentTimeMillis();
+                    weatherIcon.setText(w.icon);
+                    weatherTemp.setText(w.temperature + "°C");
+                    weatherInfo.setText(w.summary + "\n📍 " + w.place);
+                }
+            });
+        }).start();
     }
 
     private LinearLayout buildDrawer() {
         LinearLayout v = column();
-        v.setBackgroundColor(0xEB08000F);
+        v.setBackgroundColor(0xF005000C);
         v.setPadding(dp(12), dp(16), dp(12), 0);
 
         search = new EditText(this);
-        search.setHint("> SEARCH_");
+        search.setHint("Search apps");
         search.setHintTextColor(0x99FFFFFF);
         search.setSingleLine(true);
         search.setImeOptions(EditorInfo.IME_ACTION_GO);
         style(search, 18, WHITE);
-        search.setBackground(frame());
+        search.setBackground(frame(PURPLE, CYAN, 16));
         search.setPadding(dp(16), dp(12), dp(16), dp(12));
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -239,7 +337,7 @@ public class MainActivity extends Activity {
                 App a = new App();
                 a.label = r.loadLabel(pm).toString();
                 a.component = new ComponentName(r.activityInfo.packageName, r.activityInfo.name);
-                a.icon = neonize(r.loadIcon(pm));
+                a.icon = r.loadIcon(pm);
                 found.add(a);
             }
             found.sort((x, y) -> x.label.compareToIgnoreCase(y.label));
@@ -250,23 +348,6 @@ public class MainActivity extends Activity {
                 refreshDock();
             });
         }).start();
-    }
-
-    /** Recolors an icon on a purple-to-white ramp based on its brightness. */
-    private Drawable neonize(Drawable source) {
-        Drawable d = source.mutate();
-        float[] low = {110, 10, 190};
-        float[] m = new float[20];
-        for (int row = 0; row < 3; row++) {
-            float k = (255 - low[row]) / 255f;
-            m[row * 5] = 0.299f * k;
-            m[row * 5 + 1] = 0.587f * k;
-            m[row * 5 + 2] = 0.114f * k;
-            m[row * 5 + 4] = low[row];
-        }
-        m[18] = 1f; // keep transparency
-        d.setColorFilter(new ColorMatrixColorFilter(new ColorMatrix(m)));
-        return d;
     }
 
     private void filter() {
@@ -335,25 +416,49 @@ public class MainActivity extends Activity {
 
     private void refreshDock() {
         dock.removeAllViews();
+        List<App> pinned = new ArrayList<>();
         for (String key : pins()) {
             App a = find(key);
-            if (a == null) continue;
-            TextView row = button("> " + a.label.toUpperCase(Locale.getDefault()));
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setSingleLine(true);
-            row.setEllipsize(TextUtils.TruncateAt.END);
-            row.setPadding(dp(16), 0, dp(16), 0);
-            row.setOnClickListener(x -> launch(a));
-            row.setOnLongClickListener(x -> {
-                showMenu(a);
-                return true;
-            });
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, dp(48));
-            p.topMargin = dp(8);
-            dock.addView(row, p);
+            if (a != null) pinned.add(a);
         }
-        if (dock.getChildCount() == 0) {
-            dock.addView(text("Swipe up, then long-press an app to pin it here.", 13, WHITE));
+        for (int i = 0; i < MAX_PINS; i++) {
+            App a = i < pinned.size() ? pinned.get(i) : null;
+            LinearLayout slot = column();
+            slot.setGravity(Gravity.CENTER_HORIZONTAL);
+
+            TextView tile = text(a == null ? "+" : "", 24, WHITE);
+            tile.setGravity(Gravity.CENTER);
+            tile.setBackground(frame(PURPLE, CYAN, 16));
+            FrameLayout box = new FrameLayout(this);
+            box.addView(tile, match());
+            if (a != null) {
+                ImageView icon = new ImageView(this);
+                // separate instance, so the drawer's icon bounds are left alone
+                icon.setImageDrawable(a.icon.getConstantState() == null
+                        ? a.icon : a.icon.getConstantState().newDrawable());
+                box.addView(icon, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+            }
+            slot.addView(box, new LinearLayout.LayoutParams(dp(64), dp(64)));
+
+            TextView label = text(a == null ? "Add" : a.label, 12, WHITE);
+            label.setGravity(Gravity.CENTER);
+            label.setSingleLine(true);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            slot.addView(label, new LinearLayout.LayoutParams(-1, -2));
+
+            if (a == null) {
+                slot.setOnClickListener(x -> {
+                    openDrawer();
+                    Toast.makeText(this, "Long-press an app to pin it", Toast.LENGTH_SHORT).show();
+                });
+            } else {
+                slot.setOnClickListener(x -> launch(a));
+                slot.setOnLongClickListener(x -> {
+                    showMenu(a);
+                    return true;
+                });
+            }
+            dock.addView(slot, new LinearLayout.LayoutParams(0, -2, 1f));
         }
     }
 
@@ -381,15 +486,14 @@ public class MainActivity extends Activity {
 
     // ---------- Helpers ----------
 
-    private void updateBattery() {
-        Intent i = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        if (i == null) return;
+    private final BroadcastReceiver batteryWatcher = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { updateBattery(i); }
+    };
+
+    private void updateBattery(Intent i) {
         int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0);
         int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-        int pct = scale > 0 ? level * 100 / scale : 0;
-        StringBuilder bar = new StringBuilder();
-        for (int n = 0; n < 10; n++) bar.append(n < (pct + 5) / 10 ? '█' : '░');
-        battery.setText("PWR " + bar + " " + pct + "%");
+        battery.setPercent(scale > 0 ? level * 100 / scale : 0);
     }
 
     private TextView text(String s, int sp, int color) {
@@ -400,28 +504,14 @@ public class MainActivity extends Activity {
     }
 
     private void style(TextView v, int sp, int color) {
-        v.setTextSize(sp);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_DIP, sp);
         v.setTextColor(color);
-        v.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        v.setShadowLayer(dp(6), 0, 0, PURPLE);
+        v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        v.setShadowLayer(dp(4), 0, 0, 0xFF000000);
     }
 
-    private TextView button(String label) {
-        TextView v = text(label, 15, WHITE);
-        v.setGravity(Gravity.CENTER);
-        v.setBackground(frame());
-        v.setClickable(true);
-        return v;
-    }
-
-    /** Neon outline with two clipped-looking corners. */
-    private GradientDrawable frame() {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(PANEL);
-        g.setStroke(dp(2), PURPLE);
-        float r = dp(14);
-        g.setCornerRadii(new float[]{r, r, 0, 0, r, r, 0, 0});
-        return g;
+    private NeonFrame frame(int from, int to, int cut) {
+        return new NeonFrame(from, to, dp(cut), getResources().getDisplayMetrics().density);
     }
 
     private LinearLayout column() {

@@ -9,9 +9,9 @@ Open the Actions tab, open the finished "Build APK" run, download `NeonLauncher-
 unzip it and install `app-debug.apk`.
 
 ## Use
-- Press Home and choose Neon Launcher (or long-press SYS to pick the default home app)
-- Swipe up or tap ALL APPS for the drawer; type to search
-- Long-press an app to pin it (max 5), view info or uninstall
-- Tap SYS for system settings
+- Swipe up or tap the arrow for the app drawer; type to search
+- Long-press an app to pin it to the bottom row (max 5), view info or uninstall
+- Tap the weather card to set your town (sent to open-meteo.com to get the weather)
+- Long-press the wallpaper for settings, default home app and weather town
 
-Colors are set at the top of `MainActivity.java`, in `GridBackground.java` and `styles.xml`.
+Colors are set in `MainActivity.java`, `Wallpaper.java` and `styles.xml`.
