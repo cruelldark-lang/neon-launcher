@@ -2,6 +2,7 @@ package com.neon.launcher;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.WallpaperManager;
 import android.content.ComponentName;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -10,7 +11,12 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -46,7 +52,7 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
     private static final int PURPLE = 0xFFB026FF;
-    private static final int WHITE = 0xFFFFFFFF;
+    private static final int WHITE = 0xFFD8FBFF; // cyan-tinted white
     private static final int CYAN = 0xFF00E5FF;
     private static final long WEATHER_MAX_AGE = 30 * 60 * 1000;
     private static final int MAX_PINS = 5;
@@ -203,8 +209,11 @@ public class MainActivity extends Activity {
         LinearLayout weather = new LinearLayout(this);
         weather.setGravity(Gravity.CENTER_VERTICAL);
         weather.setPadding(dp(16), dp(8), dp(10), dp(8));
-        weather.setBackground(frame(PURPLE, 0xFF7A3CFF, 22));
+        weather.setBackground(frame(PURPLE, CYAN, 22));
         weatherIcon = text("☁️", 36, WHITE);
+        Paint tint = new Paint(); // recolours the weather emoji
+        tint.setColorFilter(new PorterDuffColorFilter(CYAN, PorterDuff.Mode.SRC_ATOP));
+        weatherIcon.setLayerType(View.LAYER_TYPE_HARDWARE, tint);
         weather.addView(weatherIcon);
         LinearLayout lines = column();
         lines.setPadding(dp(12), 0, 0, 0);
@@ -220,7 +229,7 @@ public class MainActivity extends Activity {
 
         FrameLayout power = new FrameLayout(this);
         power.setPadding(dp(8), dp(8), dp(8), dp(8));
-        power.setBackground(frame(0xFF2A8CFF, CYAN, 18));
+        power.setBackground(frame(PURPLE, CYAN, 18));
         power.addView(battery = new BatteryRing(this), match());
         power.setOnClickListener(x -> safeStart(new Intent(Intent.ACTION_POWER_USAGE_SUMMARY)));
         cards.addView(power, new LinearLayout.LayoutParams(0, -1, 1f));
@@ -328,12 +337,41 @@ public class MainActivity extends Activity {
     }
 
     private void showHomeMenu() {
-        String[] items = {"System settings", "Default home app", "Weather town"};
+        String[] items = {"System settings", "Default home app", "Weather town",
+                "Set neon lock screen wallpaper"};
         new AlertDialog.Builder(this).setItems(items, (dialog, which) -> {
             if (which == 0) safeStart(new Intent(Settings.ACTION_SETTINGS));
             else if (which == 1) safeStart(new Intent(Settings.ACTION_HOME_SETTINGS));
-            else askTown();
+            else if (which == 2) askTown();
+            else confirmLockWallpaper();
         }).show();
+    }
+
+    private void confirmLockWallpaper() {
+        new AlertDialog.Builder(this).setTitle("Neon lock screen")
+                .setMessage("This replaces your current lock screen wallpaper.")
+                .setPositiveButton("Replace", (d, which) -> setLockWallpaper())
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void setLockWallpaper() {
+        View screen = getWindow().getDecorView();
+        int w = screen.getWidth(), h = screen.getHeight();
+        Wallpaper scene = new Wallpaper(this);
+        scene.layout(0, 0, w, h);
+        Bitmap picture = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        scene.draw(new Canvas(picture));
+        new Thread(() -> {
+            String result = "Lock screen wallpaper set";
+            try {
+                WallpaperManager.getInstance(this)
+                        .setBitmap(picture, null, true, WallpaperManager.FLAG_LOCK);
+            } catch (Exception e) {
+                result = "Your phone did not allow the change";
+            }
+            String message = result;
+            runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+        }).start();
     }
 
     // ---------- Weather ----------
@@ -383,7 +421,7 @@ public class MainActivity extends Activity {
                     weatherTime = System.currentTimeMillis();
                     weatherIcon.setText(w.icon);
                     weatherTemp.setText(w.temperature + "°C");
-                    weatherInfo.setText(w.summary + "\n📍 " + w.place);
+                    weatherInfo.setText(w.summary + "\n⌖ " + w.place);
                 }
             });
         }).start();
@@ -457,7 +495,7 @@ public class MainActivity extends Activity {
                 App a = new App();
                 a.label = r.loadLabel(pm).toString();
                 a.component = new ComponentName(r.activityInfo.packageName, r.activityInfo.name);
-                a.icon = r.loadIcon(pm);
+                a.icon = NeonIcon.make(getResources(), r.loadIcon(pm));
                 found.add(a);
             }
             found.sort((x, y) -> x.label.compareToIgnoreCase(y.label));
@@ -548,7 +586,7 @@ public class MainActivity extends Activity {
 
             TextView tile = text(a == null ? "+" : "", 24, WHITE);
             tile.setGravity(Gravity.CENTER);
-            tile.setBackground(frame(PURPLE, CYAN, 16));
+            if (a == null) tile.setBackground(frame(PURPLE, CYAN, 16));
             FrameLayout box = new FrameLayout(this);
             box.addView(tile, match());
             if (a != null) {
@@ -556,7 +594,7 @@ public class MainActivity extends Activity {
                 // separate instance, so the drawer's icon bounds are left alone
                 icon.setImageDrawable(a.icon.getConstantState() == null
                         ? a.icon : a.icon.getConstantState().newDrawable());
-                box.addView(icon, new FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER));
+                box.addView(icon, match());
             }
             slot.addView(box, new LinearLayout.LayoutParams(dp(64), dp(64)));
 
@@ -598,7 +636,7 @@ public class MainActivity extends Activity {
             }
             App a = shown.get(i);
             v.setText(a.label);
-            a.icon.setBounds(0, 0, dp(52), dp(52));
+            a.icon.setBounds(0, 0, dp(60), dp(60));
             v.setCompoundDrawables(null, a.icon, null, null);
             return v;
         }

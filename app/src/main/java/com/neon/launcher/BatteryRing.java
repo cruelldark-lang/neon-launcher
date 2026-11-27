@@ -21,7 +21,7 @@ public class BatteryRing extends View {
         arc.setStyle(Paint.Style.STROKE);
         arc.setStrokeCap(Paint.Cap.ROUND);
         text.setTextAlign(Paint.Align.CENTER);
-        text.setColor(0xFFFFFFFF);
+        text.setColor(0xFFD8FBFF);
         text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
     }
 

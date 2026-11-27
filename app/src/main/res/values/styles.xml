@@ -5,6 +5,12 @@
         <item name="android:windowBackground">@android:color/black</item>
         <item name="android:statusBarColor">#03000A</item>
         <item name="android:navigationBarColor">#03000A</item>
-        <item name="android:colorAccent">#B026FF</item>
+        <item name="android:colorAccent">#00E5FF</item>
+        <item name="android:alertDialogTheme">@style/NeonDialog</item>
+    </style>
+    <style name="NeonDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#00E5FF</item>
+        <item name="android:colorBackgroundFloating">#14002E</item>
+        <item name="android:textColorPrimary">#D8FBFF</item>
     </style>
 </resources>

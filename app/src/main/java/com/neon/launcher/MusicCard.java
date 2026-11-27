@@ -59,6 +59,7 @@ class MusicCard extends LinearLayout {
         note.setGravity(Gravity.CENTER);
         art.addView(note, new android.widget.FrameLayout.LayoutParams(-1, -1));
         cover = new ImageView(c);
+        cover.setColorFilter(0x779040FF, android.graphics.PorterDuff.Mode.SRC_ATOP);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         cover.setPadding(dp(8), dp(8), dp(8), dp(8));
         art.addView(cover, new android.widget.FrameLayout.LayoutParams(-1, -1));
@@ -177,7 +178,7 @@ class MusicCard extends LinearLayout {
         TextView v = new TextView(getContext());
         v.setText(s);
         v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, size);
-        v.setTextColor(0xFFFFFFFF);
+        v.setTextColor(0xFFD8FBFF);
         v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         v.setSingleLine(true);
         v.setEllipsize(TextUtils.TruncateAt.END);

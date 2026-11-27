@@ -19,11 +19,15 @@ class NeonFrame extends Drawable {
     private final float cut, density;
 
     NeonFrame(int from, int to, float cut, float density) {
+        this(from, to, cut, density, 0xB306000F);
+    }
+
+    NeonFrame(int from, int to, float cut, float density, int background) {
         this.from = from;
         this.to = to;
         this.cut = cut;
         this.density = density;
-        fill.setColor(0xB306000F);
+        fill.setColor(background);
         edge.setStyle(Paint.Style.STROKE);
     }
 

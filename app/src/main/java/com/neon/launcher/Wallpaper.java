@@ -40,7 +40,7 @@ public class Wallpaper extends View {
                 new float[]{0.68f, 0.75f, 1f}, Shader.TileMode.CLAMP));
         c.drawCircle(cx, cy, r * 1.35f, p);
         p.setShader(new RadialGradient(cx, cy - r * 0.2f, r * 1.3f,
-                new int[]{0xFF050014, 0xFF0A1245, 0xFF2455C8},
+                new int[]{0xFF050014, 0xFF0A1245, 0xFF007FA8},
                 new float[]{0f, 0.6f, 1f}, Shader.TileMode.CLAMP));
         c.drawCircle(cx, cy, r, p);
         p.setStyle(Paint.Style.STROKE);
@@ -55,7 +55,7 @@ public class Wallpaper extends View {
 
         // mountains: two layers, highest at the edges
         range(c, rnd, w, shore, h * 0.17f, 0xFF17063A, 0xAAB026FF, d);
-        range(c, rnd, w, shore, h * 0.11f, 0xFF07021A, 0xAA00A8FF, d);
+        range(c, rnd, w, shore, h * 0.11f, 0xFF07021A, 0xAA00E5FF, d);
 
         // water and reflections
         p.setStyle(Paint.Style.FILL);

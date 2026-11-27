@@ -16,6 +16,7 @@ unzip it and install `app-debug.apk`.
 - News card: Google News headlines; tap one to read it
 - Long-press an app to pin it to the bottom row (max 5), view info or uninstall
 - Tap the weather card to set your town (sent to open-meteo.com to get the weather)
-- Long-press the wallpaper for settings, default home app and weather town
+- Long-press the wallpaper for settings, default home app, weather town and the
+  neon lock screen wallpaper
 
 Colors are set in `MainActivity.java`, `Wallpaper.java` and `styles.xml`.
